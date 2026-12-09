@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Mock par2 used only by the PTY tests (real par2 is unavailable in the CI
+# sandbox). Emulates the two invocations tty-file-transfer.sh makes:
+#   par2 create -q -r <pct> <base>   -> writes <base>.par2 and <base>.vol*.par2
+#   par2 repair -q -q <base>.par2    -> restores <base> from <base>.par2
+set -u
+
+cmd=${1:-}; shift || true
+case $cmd in
+    create)
+        base=""
+        while (($#)); do
+            case $1 in
+                -q) ;;
+                -r) shift ;;
+                -r*) ;;
+                -*) ;;
+                *) base=$1 ;;
+            esac
+            shift
+        done
+        [[ -n $base && -f $base ]] || exit 1
+        cp -- "$base" "$base.par2"
+        printf 'mock par2 volume for %s\n' "$base" > "$base.vol0+1.par2"
+        ;;
+    repair)
+        base=""
+        while (($#)); do
+            case $1 in
+                -q) ;;
+                -*) ;;
+                *) base=$1 ;;
+            esac
+            shift
+        done
+        [[ -n $base && -f $base ]] || exit 1
+        src=${base%.par2}
+        cp -- "$base" "$src"
+        ;;
+    *)
+        exit 1
+        ;;
+esac

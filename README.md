@@ -116,8 +116,17 @@ $ test/run_test.sh plain -b 115200
 $ test/run_test.sh corrupt -b 115200 --corrupt-after 50000 --corrupt-len 600
 ```
 
+`test/mockbin/par2` is a stand-in for the real `par2` binary so the par2
+create/repair paths can be exercised on machines where par2 is not
+installed:
+
+```console
+$ PATH="$PWD/test/mockbin:$PATH" test/run_test.sh par2 -b 115200 -p 10 \
+    --corrupt-after 250000 --corrupt-len 600
+```
+
 ## Status
 
-Work in progress. par2 support is implemented but untested in this
-environment (par2 is not installed in the CI sandbox); the probe, transfer,
-encryption, corruption-repair and abort paths are covered by the PTY tests.
+Working and covered by the PTY tests: probing, transfer, encryption,
+corruption repair (binary-search resend), par2 create/repair (against the
+mock), drop detection with clean abort. Untested against real hardware.

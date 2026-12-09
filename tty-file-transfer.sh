@@ -33,7 +33,6 @@ LADDER=(300 600 1200 2400 4800 9600 19200 38400 57600 115200 230400 460800 92160
 
 TEST_BLOCK_BYTES=256
 MIN_RESEND_BLOCK=256
-CHUNK_SIZE=4096
 LINE_TIMEOUT=30
 WAIT_TIMEOUT=3600
 TURNAROUND_MS=150
@@ -78,7 +77,6 @@ Options:
   -p PCT      par2 redundancy in percent, 0 disables it (sender only).
   -b BAUD     Skip baud negotiation and use BAUD directly.
   -B BAUD     Maximum baud for negotiation (default: $HARD_MAX_BAUD).
-  -c SIZE     Data chunk size in bytes (default: $CHUNK_SIZE).
   -w SECONDS  How long the receiver waits for a sender (default: $WAIT_TIMEOUT).
   -h          Show this help.
 
@@ -97,7 +95,7 @@ EOF
 
 sanitize_name() {
     local n
-    n=$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')
+    n=$(printf '%s' "$1" | tr -c 'A-Za-z0-9._+=-' '_')
     while [[ $n == .* ]]; do n=${n#.}; done
     [[ -z $n || $n == .* ]] && n="file"
     printf '%s' "$n"
@@ -305,7 +303,7 @@ choose_transfer_options() {
 
 parse_args() {
     local opt
-    while getopts ":d:r:f:o:k:b:B:c:p:w:eh" opt; do
+    while getopts ":d:r:f:o:k:b:B:p:w:eh" opt; do
         case $opt in
             d) DEVICE=$OPTARG ;;
             r) ROLE=$OPTARG ;;
@@ -316,14 +314,12 @@ parse_args() {
             p) PAR2_PCT=$OPTARG; PAR2_SET=1 ;;
             b) FORCE_BAUD=$OPTARG ;;
             B) MAX_BAUD=$OPTARG ;;
-            c) CHUNK_SIZE=$OPTARG ;;
             w) WAIT_TIMEOUT=$OPTARG ;;
             h) usage; exit 0 ;;
             \?) die "Unknown option: -$OPTARG" ;;
             :)  die "Option -$OPTARG needs a value" ;;
         esac
     done
-    (( CHUNK_SIZE >= 64 )) || die "Chunk size must be at least 64 bytes."
     (( MAX_BAUD > HARD_MAX_BAUD )) && MAX_BAUD=$HARD_MAX_BAUD
     [[ $PAR2_PCT =~ ^[0-9]+$ ]] || die "par2 redundancy must be 0-100."
     (( PAR2_PCT <= 100 )) || die "par2 redundancy must be 0-100."
