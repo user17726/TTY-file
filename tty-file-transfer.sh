@@ -133,6 +133,15 @@ data_timeout() { # bytes baud -> seconds
     echo $(( 15 + ($1 * 12) / $2 ))
 }
 
+flush_input() { # discard noise bytes left over from a data phase
+    : > "$PB"
+    local i
+    for i in 1 2 3; do
+        timeout 0.5 dd bs=65536 count=1 <&3 >/dev/null 2>/dev/null || break
+        sleep 0.1
+    done
+}
+
 setup_tty() { # baud
     local attempt baud=$1
     for attempt in 1 2 3 4 5; do
@@ -505,6 +514,7 @@ binary_search_fix() { # receiver: received path total size; ends after one resen
                 || die "Retransmission read failed."
             read_line 30 || die "Timed out waiting for retransmission end."
             setup_tty "$CONTROL_BAUD"
+            flush_input
             dd if="$tf" of="$path" bs=65536 seek="$lo" conv=notrunc oflag=seek_bytes 2>/dev/null \
                 || die "Failed to patch received file."
             return
@@ -512,13 +522,19 @@ binary_search_fix() { # receiver: received path total size; ends after one resen
         local half=$((len / 2))
         local mysha
         mysha=$(hash_range "$path" "$lo" "$half")
-        send_line "QSHA $lo $half $mysha"
-        read_line 120 || die "Timed out waiting for range hash answer."
-        case $REPLY_LINE in
-            RANGE-DIFF) len=$half ;;
-            RANGE-MATCH) lo=$((lo + half)); len=$((len - half)) ;;
-            *) die "Protocol error in binary search: $REPLY_LINE" ;;
-        esac
+        local tries=0 answered=0
+        while (( ! answered )); do
+            send_line "QSHA $lo $half $mysha"
+            if read_line 30 && [[ $REPLY_LINE == RANGE-MATCH || $REPLY_LINE == RANGE-DIFF ]]; then
+                answered=1
+                if [[ $REPLY_LINE == RANGE-DIFF ]]; then
+                    len=$half
+                else
+                    lo=$((lo + half)); len=$((len - half))
+                fi
+            fi
+            (( tries++ > 5 )) && die "No valid range hash answer."
+        done
     done
 }
 
@@ -562,6 +578,8 @@ transfer_one() { # sender: wire outname kind encflag staged-path
     stream_file "$path"
     tx_wait 8 "$DATA_BAUD"
     setup_tty "$CONTROL_BAUD"
+    flush_input
+    send_line "TXDONE"
     verify_sender_loop "$path" "$size"
     MANIFEST+="$wire:$size:$sha"$'\n'
     info "Sent $wire ($size bytes), verified OK."
@@ -598,9 +616,9 @@ verify_sender_loop() { # sender: staged path size
                 send_line "R ${r[2]}"
                 dd if="$path" bs=65536 skip="${r[1]}" count="${r[2]}" \
                     iflag=skip_bytes,count_bytes 2>/dev/null >&3
-                tx_wait "${r[2]}" "$DATA_BAUD"
-                setup_tty "$CONTROL_BAUD"
                 send_line "RDONE"
+                tx_wait 6 "$DATA_BAUD"
+                setup_tty "$CONTROL_BAUD"
                 ;;
             *)
                 warn "Unexpected control message: $REPLY_LINE"
@@ -626,6 +644,11 @@ handle_file() { # receiver; arg: full FILE line
     info "Receiving $wire ($size bytes) at $DATA_BAUD baud..."
     receive_stream "$path" "$size"
     setup_tty "$CONTROL_BAUD"
+    while :; do
+        read_line 60 || die "Timed out waiting for TXDONE."
+        [[ $REPLY_LINE == "TXDONE" ]] && break
+    done
+    flush_input
     [[ $kind == data ]] && PAR2_PCT_PEER=$spct
     verify_file "$path" "$size" "$sha" "$kind" "$wire"
     if [[ $kind == data && $senc == 1 ]]; then
