@@ -71,7 +71,7 @@ Usage:
 
 Options:
   -d DEVICE   Serial device (e.g. /dev/ttyUSB0). Interactive menu if omitted.
-  -r ROLE     "send" or "receive". Interactive menu if omitted.
+  -r ROLE     "send" or "receive" (recv/s/rx etc. also work). Interactive menu if omitted.
   -f FILE     File to send (sender only).
   -o DIR      Output directory (receiver only, default: .)
   -e          Encrypt the transfer (AES-256-CBC). Both sides must use it.
@@ -826,8 +826,9 @@ main() {
     [[ -z $DEVICE ]] && choose_device
     [[ -z $ROLE ]] && choose_role
     case $ROLE in
-        send | receive) ;;
-        *) die "Role must be 'send' or 'receive'." ;;
+        send | s | tx) ROLE=send ;;
+        receive | recv | r | rx) ROLE=receive ;;
+        *) die "Role must be 'send' or 'receive' (recv also works)." ;;
     esac
     choose_transfer_options
     if [[ $ROLE == send ]]; then
