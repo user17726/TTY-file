@@ -397,7 +397,9 @@ probe_baud() { # sender side; baud -> 0 pass, 1 fail, 2 out of budget
 
 handle_probe() { # receiver side; arg: "PROBE <baud>"
     local baud=${1#PROBE }
-    send_line "PROBEACK $baud"
+    local ack="PROBEACK $baud"
+    send_line "$ack"
+    tx_wait $(( ${#ack} + 1 )) "$CONTROL_BAUD"
     setup_tty "$baud"
     local tf="$TMPD/probe-in.bin"
     rm -f "$tf"
@@ -491,7 +493,9 @@ binary_search_fix() { # receiver: received path total size; ends after one resen
         (( guard++ > 200 )) && die "Binary search failed to converge."
         if (( len <= MIN_RESEND_BLOCK )); then
             info "Damaged block found at offset $lo ($len bytes), requesting retransmission."
-            send_line "RESEND $lo $len"
+            local msg="RESEND $lo $len"
+            send_line "$msg"
+            tx_wait $(( ${#msg} + 1 )) "$CONTROL_BAUD"
             setup_tty "$DATA_BAUD"
             read_line 30 || die "Timed out waiting for retransmission."
             [[ $REPLY_LINE =~ ^R\ ([0-9]+)$ ]] || die "Protocol error on resend: $REPLY_LINE"
@@ -617,6 +621,7 @@ handle_file() { # receiver; arg: full FILE line
         || die "Protocol error in file header: $REPLY_LINE"
     local path="$OUT_DIR/$wire"
     send_line "FILEACK"
+    tx_wait 9 "$CONTROL_BAUD"
     setup_tty "$DATA_BAUD"
     info "Receiving $wire ($size bytes) at $DATA_BAUD baud..."
     receive_stream "$path" "$size"
