@@ -134,9 +134,18 @@ data_timeout() { # bytes baud -> seconds
 }
 
 setup_tty() { # baud
-    stty -F "$DEVICE" "$1" cs8 -cstopb -parenb -parodd clocal -crtscts \
-        -ixon -ixoff -ixany raw -echo min 1 time 0 2>/dev/null \
-        || die "Failed to configure $DEVICE at $1 baud."
+    local attempt baud=$1
+    for attempt in 1 2 3 4 5; do
+        if stty -F "$DEVICE" "$baud" cs8 -cstopb -parenb -parodd clocal \
+            -crtscts -ixon -ixoff -ixany raw -echo min 1 time 0 2>/dev/null; then
+            (( attempt > 1 )) && (( VERBOSE )) && \
+                printf '[%s]   %s baud: configured on attempt %d\n' \
+                    "$(date +%H:%M:%S)" "$baud" "$attempt" >&2
+            return 0
+        fi
+        sleep 0.3
+    done
+    die "Failed to configure $DEVICE at $baud baud (tried 5 times)."
 }
 
 send_line() {
