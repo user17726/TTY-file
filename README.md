@@ -97,7 +97,20 @@ raw binary reads share the stream safely.
 7. `FINAL` – hash over the manifest of all files as a last cross-check,
    then `END`.
 
-### Failure modes
+### Notes for Android / Termux
+
+Running the sender on a phone (Termux, USB-OTG serial adapter) works, but:
+
+- **USB devices can vanish mid-session** (`I/O error` / `device disappeared`).
+  Android suspends USB ports aggressively: disable battery optimization for
+  Termux, run `termux-wake-lock`, and keep the screen on during transfers.
+- Baud-rate switching on the phone's adapter can glitch once; the probing
+  retries each failed probe once before falling back to a lower speed.
+- At low negotiated speeds (600/1200 baud ≈ 60–120 bytes/s) large files take
+  hours; the script prints a warning when it settles that low. If you know
+  a working speed, skip probing with `-b <baud>`.
+
+## Failure modes
 
 - **Bit corruption** (the normal serial failure): repaired by par2 or the
   binary-search resend.

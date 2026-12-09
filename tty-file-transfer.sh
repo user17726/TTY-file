@@ -50,6 +50,7 @@ PAR2_SET=0
 FORCE_BAUD=0
 MAX_BAUD=$HARD_MAX_BAUD
 DATA_BAUD=""
+PROBE_FAIL_REASON=""
 FD_OPEN=0
 TMPD=""
 TEST_FILE=""
@@ -140,7 +141,9 @@ setup_tty() { # baud
 
 send_line() {
     (( VERBOSE )) && printf '>> TX: %s\n' "$*" >&2
-    printf '%s\n' "$*" >&3
+    if ! printf '%s\n' "$*" >&3; then
+        die "Writing to $DEVICE failed - the device probably disappeared (unplugged or suspended by the OS)."
+    fi
 }
 
 # All reads from the device go through dd only: bash's `read` builtin
@@ -343,25 +346,44 @@ parse_args() {
 PROBE_COUNT=0
 
 probe_baud() { # sender side; baud -> 0 pass, 1 fail, 2 out of budget
-    local baud=$1
-    PROBE_COUNT=$((PROBE_COUNT + 1))
-    (( PROBE_COUNT > 25 )) && return 2
-    local attempt
-    for attempt in 1 2; do
-        send_line "PROBE $baud"
-        if read_line 20 && [[ $REPLY_LINE == "PROBEACK $baud" ]]; then
-            break
+    local baud=$1 round attempt acked=0
+    PROBE_FAIL_REASON=""
+    for round in 1 2; do
+        PROBE_COUNT=$((PROBE_COUNT + 1))
+        (( PROBE_COUNT > 30 )) && return 2
+        acked=0
+        for attempt in 1 2; do
+            send_line "PROBE $baud"
+            if read_line 20 && [[ $REPLY_LINE == "PROBEACK $baud" ]]; then
+                acked=1
+                break
+            fi
+            sleep 1
+        done
+        if (( ! acked )); then
+            PROBE_FAIL_REASON="no acknowledgement from the receiver"
+            if (( round == 2 )); then
+                return 1
+            fi
+            info "  $baud baud: probe failed, retrying..."
+            sleep 1
+            continue
         fi
-        (( attempt == 2 )) && return 1
+        setup_tty "$baud"
+        cat "$TEST_FILE" >&3
+        tx_wait "$TEST_BLOCK_BYTES" "$baud"
+        setup_tty "$CONTROL_BAUD"
+        send_line "PROBEEND"
+        if read_line 30 && [[ $REPLY_LINE == "PROBEOK $TEST_SHA" ]]; then
+            return 0
+        fi
+        PROBE_FAIL_REASON="the test pattern arrived damaged at $baud baud"
+        if (( round == 2 )); then
+            return 1
+        fi
+        info "  $baud baud: probe failed, retrying..."
         sleep 1
     done
-    setup_tty "$baud"
-    cat "$TEST_FILE" >&3
-    tx_wait "$TEST_BLOCK_BYTES" "$baud"
-    setup_tty "$CONTROL_BAUD"
-    send_line "PROBEEND"
-    read_line 30 || return 1
-    [[ $REPLY_LINE == "PROBEOK $TEST_SHA" ]]
 }
 
 handle_probe() { # receiver side; arg: "PROBE <baud>"
@@ -402,7 +424,7 @@ negotiate_baud() { # sender side
             good_i=$i
             info "  ${LADDER[i]} baud: OK"
         else
-            info "  ${LADDER[i]} baud: FAILED"
+            info "  ${LADDER[i]} baud: FAILED (${PROBE_FAIL_REASON:-unknown reason})"
             bad_i=$i
             break
         fi
@@ -414,7 +436,7 @@ negotiate_baud() { # sender side
                 good_i=$mid
                 info "  ${LADDER[mid]} baud: OK"
             else
-                info "  ${LADDER[mid]} baud: FAILED"
+                info "  ${LADDER[mid]} baud: FAILED (${PROBE_FAIL_REASON:-unknown reason})"
                 bad_i=$mid
             fi
         done
@@ -424,6 +446,7 @@ negotiate_baud() { # sender side
     read_line 30 && [[ $REPLY_LINE == "BAUDACK $DATA_BAUD" ]] \
         || die "Receiver did not confirm baud $DATA_BAUD."
     info "Agreed data baud rate: $DATA_BAUD"
+    (( DATA_BAUD <= 1200 )) && warn "Speed is only $DATA_BAUD baud (~$((DATA_BAUD / 10)) bytes/s); large files will take a very long time."
 }
 
 # ---------------------------------------------------------------------------
