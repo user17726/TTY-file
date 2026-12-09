@@ -773,9 +773,14 @@ run_receiver() {
                 return
                 ;;
             "")
+                if [[ ${GARBAGE_WARNED:-0} == 0 ]]; then
+                    GARBAGE_WARNED=1
+                    warn "Received unparseable binary input on $DEVICE. Check baud rate and wiring (TX/RX crossed, GND shared), or run both sides with -v."
+                fi
                 ;;
             *)
                 warn "Ignoring unexpected message: $REPLY_LINE"
+                warn "Hint: unparseable input usually means a baud-rate or wiring mismatch (TX/RX must be crossed, GND shared), or the peer is not running this script."
                 ;;
         esac
     done
