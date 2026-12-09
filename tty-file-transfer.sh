@@ -39,6 +39,7 @@ TURNAROUND_MS=150
 
 DEVICE=""
 ROLE=""
+VERBOSE=0
 SRC_FILE=""
 OUT_DIR="."
 KEY=""
@@ -78,6 +79,7 @@ Options:
   -b BAUD     Skip baud negotiation and use BAUD directly.
   -B BAUD     Maximum baud for negotiation (default: $HARD_MAX_BAUD).
   -w SECONDS  How long the receiver waits for a sender (default: $WAIT_TIMEOUT).
+  -v          Verbose: log every protocol message (for diagnosing).
   -h          Show this help.
 
 Interactive examples:
@@ -136,7 +138,10 @@ setup_tty() { # baud
         || die "Failed to configure $DEVICE at $1 baud."
 }
 
-send_line() { printf '%s\n' "$*" >&3; }
+send_line() {
+    (( VERBOSE )) && printf '>> TX: %s\n' "$*" >&2
+    printf '%s\n' "$*" >&3
+}
 
 # All reads from the device go through dd only: bash's `read` builtin
 # over-reads into an internal buffer, which would desynchronize the stream
@@ -303,7 +308,7 @@ choose_transfer_options() {
 
 parse_args() {
     local opt
-    while getopts ":d:r:f:o:k:b:B:p:w:eh" opt; do
+    while getopts ":d:r:f:o:k:b:B:p:w:evh" opt; do
         case $opt in
             d) DEVICE=$OPTARG ;;
             r) ROLE=$OPTARG ;;
@@ -311,6 +316,7 @@ parse_args() {
             o) OUT_DIR=$OPTARG ;;
             k) KEY=$OPTARG ;;
             e) ENC=1; ENC_SET=1 ;;
+            v) VERBOSE=1 ;;
             p) PAR2_PCT=$OPTARG; PAR2_SET=1 ;;
             b) FORCE_BAUD=$OPTARG ;;
             B) MAX_BAUD=$OPTARG ;;
@@ -602,10 +608,10 @@ handle_file() { # receiver; arg: full FILE line
 # ---------------------------------------------------------------------------
 
 handshake() { # sender
-    local tries=0
+    local tries=0 max=30
     while :; do
         send_line "HELLO $PROTOCOL $ENC"
-        if read_line 10; then
+        if read_line 3; then
             case $REPLY_LINE in
                 HELLOACK\ *)
                     local rac=${REPLY_LINE#HELLOACK }
@@ -615,7 +621,10 @@ handshake() { # sender
             esac
         fi
         tries=$((tries + 1))
-        (( tries >= 30 )) && die "No receiver answered on $DEVICE."
+        if (( tries >= max )); then
+            die "No receiver answered after $((max * 4))s. On the other machine run: $0 -d <device> -r receive (and check the cable, device path and baud support)."
+        fi
+        (( tries % 5 == 0 )) && info "No answer yet, calling receiver ($tries/$max)..."
         sleep 1
     done
 }
@@ -695,7 +704,12 @@ run_receiver() {
     while :; do
         local left=$(( deadline - $(date +%s) ))
         (( left <= 0 )) && die "Timed out waiting for a sender."
-        read_line "$left" || die "Timed out waiting for a sender."
+        local chunk=30
+        (( chunk > left )) && chunk=$left
+        if ! read_line "$chunk"; then
+            info "Still waiting for a sender on $DEVICE ($left s left). Start the sender with: $0 -d <device> -r send"
+            continue
+        fi
         case $REPLY_LINE in
             HELLO\ $PROTOCOL\ *)
                 local senc=${REPLY_LINE##* }
