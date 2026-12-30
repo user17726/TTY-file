@@ -192,6 +192,10 @@ read_line() { # timeout -> REPLY_LINE
             cat "$PB" >> "$f"
             : > "$PB"
         fi
+        if (( $(stat -c %s "$f") > 4096 )); then
+            warn "Discarded unreasonably long line (noise without newline)."
+            : > "$f"
+        fi
         (( $(wc -l < "$f") > 0 )) && break
         timeout 3 dd bs=256 count=1 <&3 >>"$f" 2>/dev/null
         if ! (( $(wc -l < "$f") > 0 )) && (( SECONDS >= deadline )); then
@@ -778,10 +782,7 @@ run_receiver() {
                     send_line "ABORT encryption-mismatch"
                     die "Encryption mismatch: sender=$senc receiver=$ENC. Rerun both sides with matching -e."
                 fi
-                if [[ ${HELLO_ACKED:-0} == 0 ]]; then
-                    HELLO_ACKED=1
-                    send_line "HELLOACK $ENC"
-                fi
+                send_line "HELLOACK $ENC"
                 ;;
             ABORT*)
                 die "Sender aborted: ${REPLY_LINE#ABORT }"
